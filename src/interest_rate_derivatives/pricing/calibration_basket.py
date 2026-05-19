@@ -162,7 +162,8 @@ def build_atm_basket(
             p_start = discount_curve(expiry)
             p_end = discount_curve(payment_dates[-1])
             annuity = sum(
-                dcf * discount_curve(t) for t, dcf in zip(payment_dates, dcfs, strict=False)
+                dcf * discount_curve(t)
+                for t, dcf in zip(payment_dates, dcfs, strict=False)
             )
             par_rate = (p_start - p_end) / annuity
 
