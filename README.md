@@ -98,6 +98,7 @@ enabled for development.
 ```bash
 uv run pytest
 ```
+
 ### Report
 
 A Quarto report demonstrating the full pipeline end-to-end lives in
@@ -107,9 +108,9 @@ A Quarto report demonstrating the full pipeline end-to-end lives in
 uv run quarto render "docs/reports/hull_white_pricing_&_calibration.qmd"
 ```
 
-Set `FRED_API_KEY` to pull live Treasury yields; without it the
-report falls back to placeholder data. The DTCC stage similarly
-falls back to a synthetic basket if unreachable.
+Set `FRED_API_KEY` to pull live Treasury yields; without it the report falls
+back to placeholder data. The DTCC stage similarly falls back to a synthetic
+basket if unreachable.
 
 ### Code Quality Checks
 

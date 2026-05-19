@@ -5,7 +5,8 @@ project:
     - "hull_white_swaption_pricing.qmd"
 
 execute:
-  freeze: false  # always re-execute — the report is meant to reflect live data
+  freeze: false # always re-execute — the report is meant to reflect live data
+
 
 # Default render target when `quarto render` is called without args.
 # HTML is the primary deliverable; pass `--to pdf` for the PDF variant.

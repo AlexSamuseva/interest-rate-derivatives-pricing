@@ -8,9 +8,9 @@ one-factor short rate model and Jamshidian's decomposition. The framework
 presented here underpins all numerical implementations in this project.
 
 The project builds on the master's thesis by Victor Lopez Lopez (Mälardalen
-University, 2016), supervised by Jan Röman, titled *"Swaptions pricing under
-the single factor Hull-White Model through the Analytical formula and Finite
-Difference Methods"*, which presents the same theoretical framework. The
+University, 2016), supervised by Jan Röman, titled _"Swaptions pricing under the
+single factor Hull-White Model through the Analytical formula and Finite
+Difference Methods"_, which presents the same theoretical framework. The
 original thesis contained almost no reusable code — implementation was limited
 to short Python and VBA snippets included as PDF appendices. This project
 therefore implements the full pipeline from scratch in Python, following the
@@ -666,7 +666,9 @@ Extensions that address these limitations include:
 
 ## 13. References
 
-Lopez Lopez, V. (2016). Swaptions pricing under the single factor Hull-White Model through the Analytical formula and Finite Difference Methods. Master's thesis, Mälardalen University. Supervised by Jan Röman.
+Lopez Lopez, V. (2016). Swaptions pricing under the single factor Hull-White
+Model through the Analytical formula and Finite Difference Methods. Master's
+thesis, Mälardalen University. Supervised by Jan Röman.
 https://www.diva-portal.org/smash/get/diva2:946248/FULLTEXT01.pdf
 
 Bachelier, L. (1900). _The Theory of Speculation_. Annales Scientifiques de
