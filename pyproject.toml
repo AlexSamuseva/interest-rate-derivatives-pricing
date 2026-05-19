@@ -57,6 +57,10 @@ dev = [
   "mypy",
   "prek>=0.3.11",
   "pre-commit>=4.6.0",
+  "jupyter>=1.1.1",
+  "nbformat>=5.10.4",
+  "matplotlib>=3.10.9",
+  "ipykernel>=7.2.0",
 ]
 docs = [
     "sphinx>=7.0",

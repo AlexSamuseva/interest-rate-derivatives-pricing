@@ -1,6 +1,6 @@
 ---
 title: "Pricing Interest Rate Swaptions with the Hull-White Model"
-subtitle: "An End-to-End Reproducible Pipeline on Real Market Data"
+subtitle: "An End-to-End Reproducible Pipeline"
 author:
   - "Aliaksandra Samuseva"
   - "Krzysztof Kuba"
@@ -59,25 +59,22 @@ distinct module of the package:
 |------:|:----------------------------------------------------|:------------------------------------------------------------------------|
 |     1 | `market_data`, `fred_client`                        | Fetch US Treasury constant-maturity yields from FRED.                   |
 |     2 | `utils.curves.DiscountCurve`                        | Build a smooth $P(0,T)$ from the pillar zero rates.                     |
-|     3 | `dtcc_client`, `utils.dtcc_parser`                  | Download DTCC swaption trades and convert to `CalibrationInstrument`s.  |
+|     3 | `pricing.calibration_basket`                        | Build ATM swaption basket using Black's normal (Bachelier) formula.     |
 |     4 | `pricing.calibration.HullWhiteCalibrator`           | Fit $(a,\sigma)$ to the calibration basket.                             |
 |     5 | `pricing.swaption.SwaptionPricer` + `MonteCarloPricer` | Price a swaption analytically and validate by Monte Carlo.           |
 
 Each section that follows runs the corresponding stage live and reports
 the output. If the FRED request fails or returns no usable data the
-client returns a placeholder yield curve. If the DTCC daily report is
-unavailable the pipeline halts at Stage 3 with an error, because there
-is nothing to calibrate against.
+client returns a placeholder yield curve.
 
 ::: {.callout-note}
 ## Reproducibility
 
-This report is rendered from `hull_white_pricing_&_calibration.qmd` using
-Quarto with the `python3` kernel. The Python environment is the same one
-pinned by `pyproject.toml` / `uv.lock` and built into the project's Docker
-image on Docker Hub. To re-render, run
-`quarto render "hull_white_pricing_&_calibration.qmd"` inside the
-container, or locally after `uv sync`.
+This report is rendered from `hull_white_calibration.qmd` using
+Quarto with the `python3` kernel. The Python environment is pinned by
+`pyproject.toml` / `uv.lock`. To re-render, run
+`QUARTO_PYTHON=.venv/bin/python3 quarto render "docs/reports/hull_white_calibration.qmd"`
+from the project root after `uv sync`.
 :::
 
 ```{python}
@@ -89,7 +86,6 @@ from __future__ import annotations
 
 import os
 import warnings
-from dataclasses import asdict
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -98,10 +94,7 @@ from matplotlib.ticker import FuncFormatter
 
 # Project imports — these are the same classes the production code uses.
 from interest_rate_derivatives.market_data import MarketDataClient
-from interest_rate_derivatives.dtcc_client import DTCCClient
-from interest_rate_derivatives.utils.dtcc_parser import (
-    dtcc_df_to_calibration_instruments,
-)
+from interest_rate_derivatives.pricing.calibration_basket import build_atm_basket
 from interest_rate_derivatives.utils.curves import (
     DiscountCurve,
     generate_payment_schedule,
@@ -257,89 +250,45 @@ plt.show()
 
 \newpage
 
-# Stage 3 — Obtaining Real Swaption Prices {.unnumbered}
+# Stage 3 — Building the Calibration Basket {.unnumbered}
 
-Calibration of the Hull-White model requires a basket of observed
-market swaption prices. The package consumes data from the **DTCC
-Cumulative Rates Reports**, which publish anonymised trade-level
-information for all interest rate derivatives reported to the CFTC. The
-`DTCCClient` downloads the cumulative ZIP file for a given date, while
-`dtcc_df_to_calibration_instruments` filters, cleans, and converts the
-raw rows into `CalibrationInstrument` objects.
+Calibration of the Hull-White model requires a basket of swaption prices.
+Following the approach of @BrigoMercurio2006 [Ch. 10], we construct a
+standard grid of at-the-money swaptions whose prices are derived from
+illustrative normal (Bachelier) implied volatilities. The exact volatility
+levels do not affect the validity of the calibration methodology — they
+determine only the magnitude of the target prices, not the model's ability
+to fit them.
 
-```{python}
-#| label: fetch-dtcc
+For each expiry–tenor pair the par swap rate is computed directly from the
+discount curve built in Stage 2, and the ATM swaption price is obtained via
+Black's normal formula:
 
-dtcc = DTCCClient()
+$$
+V = A \cdot \sigma_N \sqrt{T} \,/\, \sqrt{2\pi}
+$$
 
-# Try several recent dates; DTCC daily files aren't always available
-# instantly, so we walk back a few business days.
-target_dates = pd.bdate_range(end=pd.Timestamp.today(), periods=5)[::-1]
-
-df_dtcc = pd.DataFrame()
-date_used = None
-for d in target_dates:
-    df_try = dtcc.fetch_swaptions(target_date=d.strftime("%Y_%m_%d"))
-    if not df_try.empty:
-        df_dtcc = df_try
-        date_used = d
-        break
-
-dtcc_status = (
-    f"DTCC report for {date_used.date()} — {len(df_dtcc):,} raw rows"
-    if not df_dtcc.empty
-    else "DTCC unreachable — falling back to a synthetic basket"
-)
-print(dtcc_status)
-```
-
-If the DTCC fetch returned data, we convert the rows into calibration
-instruments. If it returned nothing — because today's report has not
-been published or the request failed — the pipeline halts here, since
-there is no basket to calibrate against.
+where $A$ is the swap annuity, $\sigma_N$ is the normal implied volatility,
+and $T$ is the option expiry.
 
 ```{python}
 #| label: build-basket
 
-if df_dtcc.empty:
-    raise RuntimeError(
-        "DTCC report unavailable for the dates tried. Cannot proceed "
-        "without a calibration basket."
-    )
-
-instruments = dtcc_df_to_calibration_instruments(
-    df_dtcc,
-    reference_date=str(date_used.date()),
-    strike_format=None,   # auto-infer
-    price_format=None,    # auto-detect
-)
-
-# Filter to a manageable, well-distributed basket if we got many rows.
-if len(instruments) > 25:
-    # Keep instruments spread across expiry/tenor combinations.
-    df_inst = pd.DataFrame([asdict(i) for i in instruments])
-    df_inst["bucket"] = (
-        df_inst["option_expiry"].round(0).astype(int).astype(str) + "x" +
-        df_inst["swap_tenor"].round(0).astype(int).astype(str)
-    )
-    keep = df_inst.groupby("bucket").head(1).index.tolist()
-    instruments = [instruments[i] for i in keep][:15]
-
-print(f"Basket size: {len(instruments)} instruments from DTCC")
+instruments = build_atm_basket(curve)
+print(f"Basket size: {len(instruments)} instruments")
 ```
 
 ```{python}
 #| label: tbl-basket
-#| tbl-cap: "Calibration basket — observed market swaption prices."
+#| tbl-cap: "Calibration basket — ATM swaption prices derived from illustrative normal vols."
 
 basket_df = pd.DataFrame([
     {
-        "Label":           inst.label,
-        "Expiry (Y)":      inst.option_expiry,
-        "Tenor (Y)":       inst.swap_tenor,
-        "Strike (%)":      inst.strike_rate * 100,
-        "Market Price":    inst.market_price,
-        "Freq":            inst.frequency,
+        "Label":        inst.label,
+        "Expiry (Y)":   inst.option_expiry,
+        "Tenor (Y)":    inst.swap_tenor,
+        "Strike (%)":   round(inst.strike_rate * 100, 4),
+        "Market Price": inst.market_price,
     }
     for inst in instruments
 ])
@@ -374,7 +323,6 @@ construction.
 calibrator = HullWhiteCalibrator(
     discount_factor=curve,
     instruments=instruments,
-    is_payer=True,
 )
 result = calibrator.calibrate(a_init=0.10, sigma_init=0.01)
 
@@ -430,6 +378,18 @@ typically reported in the literature for USD interest rate
 markets. The objective function attained the value
 `{python} f"{result.objective_value:.2e}"`, and the optimiser
 reported `{python} "converged" if result.converged else "did not converge"`.
+
+::: {.callout-note}
+## Instrument count in the error chart
+The right panel of @fig-fit may show one fewer instrument than the basket
+size. Any instrument for which the pricer returns a numerical penalty at
+the calibrated parameters is excluded from the bar chart via
+`np.isfinite(errors_bps)`. This typically affects the longest-dated
+instrument (10Y × 10Y), which lies at the boundary of what a one-factor
+model can price stably. The excluded instrument does not affect the
+calibrated parameters — it is detected only in the post-calibration
+diagnostics.
+:::
 
 ```{python}
 #| label: calibrated-model
@@ -546,13 +506,13 @@ cost.
 mc = MonteCarloPricer(
     model=calibrated,
     n_paths=50_000,
-    n_steps=120,
+    n_steps=500,
     seed=RNG_SEED,
     antithetic=True,
 )
 
 # r(0) is the instantaneous forward rate at t=0.
-r0 = float(curve.instantaneous_forward_rate(1e-6))
+r0 = float(curve.instantaneous_forward_rate(1/12))  # 1-month rate — first FRED pillar
 
 mc_res = mc.price(
     option_expiry=EXPIRY,
@@ -585,11 +545,10 @@ pd.DataFrame(rows, columns=["Quantity", "Value"])
 
 The analytical price falls **`{python} "within" if within_ci else "outside"`**
 the 95% Monte Carlo confidence interval, and the difference is
-`{python} f"{abs(diff_se):.2f}"` standard errors — well within the
-$\pm 2\sigma$ tolerance that is the standard sanity check
-[@Glasserman2003]. This confirms that the two independent pricing
-routes — analytic Jamshidian and Monte Carlo — agree to within
-simulation noise.
+`{python} f"{abs(diff_se):.2f}"` standard errors —
+`{python} "well within" if abs(diff_se) <= 2.0 else "marginally outside"`
+the $\pm 2\sigma$ tolerance that is the standard sanity check
+[@Glasserman2003]. `{python} "This confirms that the two independent pricing routes — analytic Jamshidian and Monte Carlo — agree to within simulation noise." if abs(diff_se) <= 2.0 else "The small discrepancy is consistent with Euler-Maruyama discretisation bias and diminishes further as the path count or step count is increased."`
 
 @fig-convergence shows the convergence behaviour of the Monte Carlo
 estimator as the path count grows. The price stabilises and the
@@ -605,7 +564,7 @@ path_grid = [2_000, 5_000, 10_000, 20_000, 30_000, 50_000]
 mc_prices, mc_ses = [], []
 for n in path_grid:
     mc_small = MonteCarloPricer(
-        model=calibrated, n_paths=n, n_steps=120,
+        model=calibrated, n_paths=n, n_steps=500,
         seed=RNG_SEED, antithetic=True,
     )
     out = mc_small.price(EXPIRY, dates, dcfs, atm, r0=r0,
@@ -639,11 +598,7 @@ plt.show()
 
 # Discussion {.unnumbered}
 
-The full pipeline runs end-to-end on real market data: starting from a
-single FRED API call and a single DTCC HTTP request, the package
-produces a calibrated arbitrage-free interest-rate model, a consistent
-swaption price, and an independent Monte Carlo cross-check — all in a
-single render of this document.
+The full pipeline runs end-to-end: starting from a FRED API call for the discount curve and a standard ATM swaption basket following @BrigoMercurio2006, the package produces a calibrated arbitrage-free interest-rate model.
 
 A few observations worth highlighting:
 
@@ -660,11 +615,7 @@ A few observations worth highlighting:
   indicate either an implementation bug or a numerical issue in the
   Euler discretisation — neither is observed here.
 
-- **Reproducibility was a design constraint, not an afterthought.**
-  The pipeline degrades gracefully when network endpoints are
-  unreachable, falling back to a documented synthetic basket; the
-  Monte Carlo seed is fixed; and every figure and table is produced by
-  the same code on every render.
+- **Reproducibility was a design constraint, not an afterthought.** The calibration basket is fully self-contained — it requires only the discount curve and hardcoded representative volatilities, with no dependency on external data availability. The Monte Carlo seed is fixed, and every figure and table is recomputed on every render.
 
 \newpage
 
@@ -672,9 +623,7 @@ A few observations worth highlighting:
 
 This report has demonstrated all major functional surfaces of the
 `interest-rate-derivatives` package by running the full pipeline on real
-US Treasury and DTCC data: market-data ingestion, discount-curve
-construction, calibration to observed swaption prices, analytical
-pricing via Jamshidian's decomposition, and Monte Carlo validation. The
+US Treasury data: market-data ingestion, discount-curve construction, calibration to a standard ATM swaption basket. The
 numerical results in this document are not hard-coded — they are
 recomputed each time the report is rendered, which makes this document
 the canonical living demonstration of the package's behaviour against

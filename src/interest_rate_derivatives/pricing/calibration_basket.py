@@ -50,9 +50,10 @@ if TYPE_CHECKING:
 # Black's normal (Bachelier) ATM swaption formula
 # ---------------------------------------------------------------------------
 
+
 def black_normal_atm_price(
     annuity: float,
-    par_rate: float,
+    par_rate: float,  # noqa: ARG001 — unused at ATM (F=K cancels)
     option_expiry: float,
     normal_vol: float,
 ) -> float:
@@ -88,24 +89,26 @@ def black_normal_atm_price(
 # ---------------------------------------------------------------------------
 # Default vol surface: normal (Bachelier) vols in basis points
 # Rows = option expiry, columns = swap tenor
-# Representative of USD ATM swaption markets 2024-2026
+# Illustrative values chosen to produce economically plausible ATM swaption
+# prices. The exact levels do not affect the validity of the calibration
+# methodology — they determine only the magnitude of the target prices.
 # ---------------------------------------------------------------------------
 
 _DEFAULT_VOLS_BPS: dict[tuple[float, float], float] = {
     # (expiry, tenor): normal vol in bps
-    (1.0,  1.0): 95.0,
-    (1.0,  2.0): 90.0,
-    (1.0,  5.0): 85.0,
+    (1.0, 1.0): 95.0,
+    (1.0, 2.0): 90.0,
+    (1.0, 5.0): 85.0,
     (1.0, 10.0): 80.0,
-    (2.0,  1.0): 90.0,
-    (2.0,  2.0): 87.0,
-    (2.0,  5.0): 82.0,
+    (2.0, 1.0): 90.0,
+    (2.0, 2.0): 87.0,
+    (2.0, 5.0): 82.0,
     (2.0, 10.0): 76.0,
-    (5.0,  1.0): 85.0,
-    (5.0,  2.0): 82.0,
-    (5.0,  5.0): 76.0,
+    (5.0, 1.0): 85.0,
+    (5.0, 2.0): 82.0,
+    (5.0, 5.0): 76.0,
     (5.0, 10.0): 70.0,
-    (10.0,  5.0): 68.0,
+    (10.0, 5.0): 68.0,
     (10.0, 10.0): 62.0,
 }
 
@@ -158,7 +161,9 @@ def build_atm_basket(
             )
             p_start = discount_curve(expiry)
             p_end = discount_curve(payment_dates[-1])
-            annuity = sum(dcf * discount_curve(t) for t, dcf in zip(payment_dates, dcfs))
+            annuity = sum(
+                dcf * discount_curve(t) for t, dcf in zip(payment_dates, dcfs, strict=False)
+            )
             par_rate = (p_start - p_end) / annuity
 
             market_price = black_normal_atm_price(
@@ -180,7 +185,7 @@ def build_atm_basket(
                     label=f"{expiry:.1f}Yx{tenor:.1f}Y",
                 )
             )
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001, PERF203
             continue
 
     return instruments

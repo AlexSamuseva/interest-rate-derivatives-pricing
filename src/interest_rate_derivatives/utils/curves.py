@@ -42,10 +42,23 @@ if TYPE_CHECKING:
 
 
 _PERIOD_UNIT_ALIASES: dict[str, str] = {
-    "YEAR": "YEAR", "YEARS": "YEAR", "YR": "YEAR", "YRS": "YEAR",
-    "MNTH": "MNTH", "MONTH": "MNTH", "MONTHS": "MNTH", "MTH": "MNTH", "MTHS": "MNTH",
-    "WEEK": "WEEK", "WEEKS": "WEEK", "WK": "WEEK", "WKS": "WEEK",
-    "DAIL": "DAIL", "DAILY": "DAIL", "DAY": "DAIL", "DAYS": "DAIL",
+    "YEAR": "YEAR",
+    "YEARS": "YEAR",
+    "YR": "YEAR",
+    "YRS": "YEAR",
+    "MNTH": "MNTH",
+    "MONTH": "MNTH",
+    "MONTHS": "MNTH",
+    "MTH": "MNTH",
+    "MTHS": "MNTH",
+    "WEEK": "WEEK",
+    "WEEKS": "WEEK",
+    "WK": "WEEK",
+    "WKS": "WEEK",
+    "DAIL": "DAIL",
+    "DAILY": "DAIL",
+    "DAY": "DAIL",
+    "DAYS": "DAIL",
 }
 
 

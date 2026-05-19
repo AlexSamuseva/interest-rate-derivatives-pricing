@@ -2,7 +2,7 @@ project:
   type: default
   output-dir: _output
   render:
-    - "hull_white_pricing_&_calibration.qmd"
+    - "hull_white_swaption_pricing.qmd"
 
 execute:
   freeze: false  # always re-execute — the report is meant to reflect live data
