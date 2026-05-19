@@ -37,10 +37,23 @@ from typing import TYPE_CHECKING
 import numpy as np
 from scipy.interpolate import CubicSpline
 
-from interest_rate_derivatives.utils.periods import normalize_period_unit
-
 if TYPE_CHECKING:
     from numpy.typing import NDArray
+
+
+_PERIOD_UNIT_ALIASES: dict[str, str] = {
+    "YEAR": "YEAR", "YEARS": "YEAR", "YR": "YEAR", "YRS": "YEAR",
+    "MNTH": "MNTH", "MONTH": "MNTH", "MONTHS": "MNTH", "MTH": "MNTH", "MTHS": "MNTH",
+    "WEEK": "WEEK", "WEEKS": "WEEK", "WK": "WEEK", "WKS": "WEEK",
+    "DAIL": "DAIL", "DAILY": "DAIL", "DAY": "DAIL", "DAYS": "DAIL",
+}
+
+
+def normalize_period_unit(raw: object) -> str | None:
+    """Normalize a period unit string to the project standard code."""
+    if raw is None:
+        return None
+    return _PERIOD_UNIT_ALIASES.get(str(raw).strip().upper())
 
 
 class DiscountCurve:
