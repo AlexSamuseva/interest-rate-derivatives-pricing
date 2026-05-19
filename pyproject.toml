@@ -37,6 +37,7 @@ dependencies = [
   "python-dotenv",
   "numpy>=1.26.0,<2.0",
   "scipy",
+  "quarto-cli>=1.9.37",
 ]
 
 [project.urls]
