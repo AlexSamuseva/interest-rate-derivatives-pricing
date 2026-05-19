@@ -53,7 +53,7 @@ if TYPE_CHECKING:
 
 def black_normal_atm_price(
     annuity: float,
-    par_rate: float,  # noqa: ARG001 — unused at ATM (F=K cancels)
+    par_rate: float,  # noqa: ARG001 — unused at ATM (F=K cancels)  # pylint: disable=unused-argument
     option_expiry: float,
     normal_vol: float,
 ) -> float:
@@ -186,7 +186,7 @@ def build_atm_basket(
                     label=f"{expiry:.1f}Yx{tenor:.1f}Y",
                 )
             )
-        except Exception:  # noqa: BLE001, PERF203
+        except Exception:  # noqa: BLE001, PERF203  # pylint: disable=broad-exception-caught
             continue
 
     return instruments
