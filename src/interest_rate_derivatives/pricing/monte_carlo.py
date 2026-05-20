@@ -5,29 +5,36 @@ This module provides Monte Carlo simulation of swaption prices under
 the Hull-White one-factor model. Its primary purpose is to validate
 the analytical Jamshidian prices computed by SwaptionPricer.
 
-Simulation Approach
--------------------
-The short rate is simulated from t=0 to the swaption expiry T_0 using
-the Euler-Maruyama discretisation of the Hull-White SDE:
+Simulation Approach — T₀-Forward Measure
+-----------------------------------------
+Pricing via Monte Carlo requires consistent pairing of the simulation
+measure and the discount convention.  This implementation operates under
+the **T₀-forward measure** Q^{T₀}, under which:
 
-    r(t + dt) = r(t) + [theta(t) - a * r(t)] * dt + sigma * sqrt(dt) * Z
+1. The discounting is the deterministic market price P(0, T₀), so
 
-where Z ~ N(0, 1) and theta(t) is taken from HullWhiteModel.theta(t).
+       V(0) = P(0, T₀) · E^{Q^{T₀}}[payoff(r(T₀))]
+
+2. The short rate SDE picks up a Girsanov correction relative to Q:
+
+       dr(t) = [θ(t) − a·r(t) − σ²·B(t, T₀)] dt + σ dW^{T₀}(t)
+
+   where  B(t, T₀) = (1 − e^{−a(T₀−t)}) / a  is the Hull-White
+   bond-duration factor (see Brigo & Mercurio 2006, Section 3.3.2).
+
+Without the −σ²·B(t, T₀) correction the simulation runs under Q but
+the discount is deterministic (P(0, T₀)), creating a systematic bias
+whose magnitude scales with σ² and can easily exceed several standard
+errors with 50 000 paths.
 
 At each simulated path, the swaption payoff is evaluated analytically
-using the Hull-White ZCB formula P(T_0, T_i; r(T_0)). This avoids
-simulating beyond T_0 and is exact conditional on r(T_0).
-
-The Monte Carlo estimator for a payer swaption is:
-
-    V_MC = P(0, T_0) * (1/N) * sum_j max(1 - CB(T_0, r_j), 0)
-
-where CB(T_0, r_j) = sum_i c_i * P(T_0, T_i; r_j).
+using the Hull-White ZCB formula P(T₀, Tᵢ; r(T₀)).  This avoids
+simulating beyond T₀ and is exact conditional on r(T₀).
 
 Variance Reduction
 ------------------
 Antithetic variates are used by default. For each set of random draws Z,
-a mirrored set -Z is also simulated. This halves the variance of the
+a mirrored set −Z is also simulated. This halves the variance of the
 estimator at no additional model evaluation cost.
 
 Validation
@@ -38,6 +45,8 @@ implementation or insufficient paths.
 
 References
 ----------
+Brigo, D., & Mercurio, F. (2006). Interest Rate Models - Theory and
+    Practice (2nd ed.). Springer Finance. Section 3.3.2.
 Glasserman, P. (2003). Monte Carlo Methods in Financial Engineering.
     Springer. Chapter 3.
 Hull, J., & White, A. (1990). Pricing interest-rate derivative securities.
@@ -120,56 +129,68 @@ class MonteCarloPricer:
         option_expiry: float,
     ) -> NDArray:
         """
-        Simulate short rate realisations r(T_0) using the Euler scheme.
+        Simulate short rate realisations r(T₀) under the T₀-forward measure.
 
-        Discretises the Hull-White SDE:
+        Discretises the Hull-White SDE under Q^{T₀}:
 
-            r(t+dt) = r(t) + [theta(t) - a*r(t)]*dt + sigma*sqrt(dt)*Z
+            r(t+dt) = r(t) + [θ(t) − a·r(t) − σ²·B(t,T₀)]·dt + σ·√dt·Z
 
-        where theta(t) is obtained from model.theta(t), and Z ~ N(0,1).
+        where:
+            θ(t)     = model.theta(t)  (risk-neutral drift)
+            B(t,T₀)  = (1 − e^{−a(T₀−t)}) / a  (HW bond duration)
+            −σ²·B    = Girsanov correction from Q to Q^{T₀}
+            Z        ~ N(0,1)
+
+        Simulating under Q^{T₀} is essential because the price formula
+        uses the *deterministic* discount P(0, T₀):
+
+            V(0) = P(0, T₀) · E^{Q^{T₀}}[payoff]
 
         If antithetic=True, each set of random draws Z is paired with
-        -Z to reduce variance. The effective number of paths is n_paths
-        regardless of antithetic setting.
+        −Z to reduce variance. The effective number of paths is n_paths
+        regardless of the antithetic setting.
 
         Parameters
         ----------
         r0 : float
-            Initial short rate r(0).
+            Initial short rate r(0) = f(0, 0).
         option_expiry : float
-            Swaption expiry T_0 in years. Simulation runs from 0 to T_0.
+            Swaption expiry T₀ in years. Simulation runs from 0 to T₀.
 
         Returns
         -------
         ndarray of shape (n_paths,)
-            Simulated short rate values r(T_0), one per path.
+            Simulated short rate values r(T₀), one per path.
         """
         rng = np.random.default_rng(self.seed)
         dt = option_expiry / self.n_steps
         time_grid = np.linspace(0.0, option_expiry, self.n_steps + 1)
 
+        sigma2 = self.model.sigma ** 2
+
         # Number of base paths — antithetic doubles them
         n_base = self.n_paths // 2 if self.antithetic else self.n_paths
+
+        def _step(r_vec: NDArray, t: float, z: NDArray) -> NDArray:
+            # Girsanov drift correction: −σ²·B(t, T₀)
+            girsanov = sigma2 * self.model.B(t, option_expiry)
+            drift = (self.model.theta(t) - self.model.a * r_vec - girsanov) * dt
+            diffusion = self.model.sigma * np.sqrt(dt) * z
+            return r_vec + drift + diffusion
 
         # Simulate base paths
         r = np.full(n_base, float(r0))
         for t in time_grid[:-1]:
-            z = rng.standard_normal(n_base)
-            drift = (self.model.theta(t) - self.model.a * r) * dt
-            diffusion = self.model.sigma * np.sqrt(dt) * z
-            r = r + drift + diffusion
+            r = _step(r, t, rng.standard_normal(n_base))
 
         if not self.antithetic:
             return r
 
-        # Simulate antithetic paths using negated random draws
+        # Simulate antithetic paths using negated random draws (same seed)
         rng_anti = np.random.default_rng(self.seed)
         r_anti = np.full(n_base, float(r0))
         for t in time_grid[:-1]:
-            z = -rng_anti.standard_normal(n_base)
-            drift = (self.model.theta(t) - self.model.a * r_anti) * dt
-            diffusion = self.model.sigma * np.sqrt(dt) * z
-            r_anti = r_anti + drift + diffusion
+            r_anti = _step(r_anti, t, -rng_anti.standard_normal(n_base))
 
         return np.concatenate([r, r_anti])
 
@@ -190,17 +211,18 @@ class MonteCarloPricer:
         """
         Estimate the swaption price by Monte Carlo simulation.
 
-        For each simulated short rate r_j at T_0, the swaption payoff
-        is computed using the analytical Hull-White ZCB formula:
+        Short rate paths are simulated under the T₀-forward measure
+        Q^{T₀} (see _simulate_paths). For each terminal r_j = r(T₀),
+        the swaption payoff is evaluated analytically:
 
-            payoff_j = max(1 - CB(T_0, r_j), 0)   [payer]
-            payoff_j = max(CB(T_0, r_j) - 1, 0)   [receiver]
+            payoff_j = max(1 − CB(T₀, r_j), 0)   [payer]
+            payoff_j = max(CB(T₀, r_j) − 1, 0)   [receiver]
 
-        where CB(T_0, r_j) = sum_i c_i * P(T_0, T_i; r_j).
+        where CB(T₀, r_j) = Σᵢ cᵢ · P(T₀, Tᵢ; r_j).
 
-        The price is:
+        Because paths are drawn under Q^{T₀}, the price formula is:
 
-            V_MC = P(0, T_0) * notional * mean(payoff_j)
+            V_MC = P(0, T₀) · notional · mean(payoff_j)
 
         Parameters
         ----------

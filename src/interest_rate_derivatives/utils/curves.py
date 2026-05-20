@@ -4,30 +4,39 @@ Discount curve construction and yield curve utilities.
 This module provides tools for building discount factor curves from market
 data and computing standard fixed-income quantities used in swaption pricing.
 
-The primary class is DiscountCurve, which takes market zero rates at pillar
-maturities and produces a smooth, continuous discount curve P(0, T) for any
-maturity T using cubic spline interpolation on zero rates.
+Two curve classes are provided:
 
-Connection to market data
---------------------------
-The DiscountCurve class is designed to consume the output of the
-MarketDataClient from market_data.py directly:
+* ``DiscountCurve`` — cubic-spline interpolation on continuously-compounded
+  zero rates (fast, exact at pillar points, requires pre-bootstrapped inputs).
+* ``NSSCurve`` — Nelson-Siegel-Svensson parametric fit (smooth, stable
+  extrapolation, suitable when the input pillars are CMT par yields that have
+  already been bootstrapped to zero rates via ``bootstrap_zero_rates``).
 
+Typical usage with FRED data
+-----------------------------
     from interest_rate_derivatives.market_data import MarketDataClient
-    from interest_rate_derivatives.utils.curves import DiscountCurve
+    from interest_rate_derivatives.utils.curves import (
+        bootstrap_zero_rates,
+        NSSCurve,
+    )
 
     client = MarketDataClient(provider="fred", api_key="...")
     df = client.get_term_structure()
 
-    curve = DiscountCurve(
+    zero_rates = bootstrap_zero_rates(
         maturities=df["Maturity"].tolist(),
-        zero_rates=df["Rate"].tolist(),
+        par_yields=df["Rate"].tolist(),
     )
+    curve = NSSCurve(maturities=df["Maturity"].tolist(), zero_rates=zero_rates)
 
 References
 ----------
 Brigo, D., & Mercurio, F. (2006). Interest Rate Models - Theory and
     Practice (2nd ed.). Springer Finance. Chapter 1.
+Nelson, C. R., & Siegel, A. F. (1987). Parsimonious Modeling of Yield
+    Curves. Journal of Business, 60(4), 473-489.
+Svensson, L. E. O. (1994). Estimating and Interpreting Forward Interest
+    Rates: Sweden 1992-1994. NBER Working Paper 4871.
 """
 
 from __future__ import annotations
@@ -36,9 +45,315 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 from scipy.interpolate import CubicSpline
+from scipy.optimize import differential_evolution
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
+
+
+def _loglinear_interp_df(
+    t: float,
+    mats: list[float],
+    dfs: list[float],
+) -> float:
+    """Log-linear (flat-forward) discount-factor interpolation/extrapolation."""
+    mats_arr = np.asarray(mats, dtype=float)
+    dfs_arr = np.asarray(dfs, dtype=float)
+
+    if t <= mats_arr[0]:
+        z0 = -np.log(dfs_arr[0]) / mats_arr[0]
+        return float(np.exp(-z0 * t))
+    if t >= mats_arr[-1]:
+        z_last = -np.log(dfs_arr[-1]) / mats_arr[-1]
+        return float(dfs_arr[-1] * np.exp(-z_last * (t - mats_arr[-1])))
+
+    idx = int(np.searchsorted(mats_arr, t, side="right")) - 1
+    t1, t2 = mats_arr[idx], mats_arr[idx + 1]
+    df1, df2 = dfs_arr[idx], dfs_arr[idx + 1]
+    alpha = (t - t1) / (t2 - t1)
+    return float(df1 ** (1.0 - alpha) * df2**alpha)
+
+
+def bootstrap_zero_rates(
+    maturities: list[float],
+    par_yields: list[float],
+    short_end_cutoff: float = 1.0,
+) -> list[float]:
+    """
+    Bootstrap continuously-compounded zero rates from CMT par yields.
+
+    US Treasury Constant Maturity (CMT) yields reported by FRED are *par
+    yields*, not zero rates.  Money-market instruments (T ≤ ``short_end_cutoff``,
+    default 1 Y) are treated as simple-interest zero-coupon securities:
+
+        P(0, T) = 1 / (1 + y · T),   z(T) = ln(1 + y·T) / T.
+
+    Coupon-bearing Treasuries (T > ``short_end_cutoff``) pay semi-annual
+    coupons at rate y/2 and are bootstrapped iteratively:
+
+        1 = (y/2) · Σ_{i=1}^{2T-1} P(0, i/2) + (1 + y/2) · P(0, T).
+
+    Discount factors at intermediate semi-annual payment dates are obtained by
+    log-linear (flat-forward) interpolation of already-bootstrapped values.
+
+    Parameters
+    ----------
+    maturities : list of float
+        Pillar maturities in years, strictly increasing.
+    par_yields : list of float
+        CMT par yields (decimal, e.g. 0.045 for 4.5 %) at each pillar.
+    short_end_cutoff : float
+        Maturities at or below this threshold are treated as zero-coupon
+        instruments using simple-interest conventions.  Default is 1.0.
+
+    Returns
+    -------
+    list of float
+        Continuously-compounded zero rates corresponding to each pillar.
+    """
+    boot_mats: list[float] = []
+    boot_dfs: list[float] = []
+
+    for T, y in zip(maturities, par_yields):
+        if T <= short_end_cutoff:
+            df = 1.0 / (1.0 + y * T)
+        else:
+            n_periods = round(T * 2)
+            coupon = y / 2.0
+            coupon_pv = sum(
+                coupon * _loglinear_interp_df(j * 0.5, boot_mats, boot_dfs)
+                for j in range(1, n_periods)
+            )
+            df = (1.0 - coupon_pv) / (1.0 + coupon)
+
+        boot_mats.append(float(T))
+        boot_dfs.append(float(df))
+
+    return [-np.log(df) / T for T, df in zip(boot_mats, boot_dfs)]
+
+
+def _nss_zero_rate(
+    t: "float | NDArray",
+    params: "NDArray",
+) -> "float | NDArray":
+    """Evaluate the NSS zero-rate formula at maturity t."""
+    b0, b1, b2, b3, l1, l2 = params
+    t_arr = np.asarray(t, dtype=float)
+    eps = 1e-9
+    t_s = np.where(t_arr < eps, eps, t_arr)
+
+    e1 = np.exp(-t_s / l1)
+    e2 = np.exp(-t_s / l2)
+    phi1 = (1.0 - e1) / (t_s / l1)
+    psi1 = phi1 - e1
+    psi2 = (1.0 - e2) / (t_s / l2) - e2
+
+    return b0 + b1 * phi1 + b2 * psi1 + b3 * psi2
+
+
+def _nss_forward_rate(
+    t: "float | NDArray",
+    params: "NDArray",
+) -> "float | NDArray":
+    """
+    Evaluate the NSS instantaneous forward rate at maturity t.
+
+    Derived analytically as f(0, t) = d/dt [t · z(t)]:
+
+        f(0, t) = β₀ + β₁ e^{-t/λ₁}
+                     + β₂ (t/λ₁) e^{-t/λ₁}
+                     + β₃ (t/λ₂) e^{-t/λ₂}
+    """
+    b0, b1, b2, b3, l1, l2 = params
+    t_arr = np.asarray(t, dtype=float)
+    e1 = np.exp(-t_arr / l1)
+    e2 = np.exp(-t_arr / l2)
+    return b0 + b1 * e1 + b2 * (t_arr / l1) * e1 + b3 * (t_arr / l2) * e2
+
+
+class NSSCurve:
+    """
+    A smooth discount curve P(0, T) built with the Nelson-Siegel-Svensson model.
+
+    The NSS model parameterises the zero curve as
+
+        z(t) = β₀ + β₁ φ(t, λ₁) + β₂ ψ(t, λ₁) + β₃ ψ(t, λ₂)
+
+    where
+
+        φ(t, λ) = (1 − e^{−t/λ}) / (t/λ)
+        ψ(t, λ) = φ(t, λ) − e^{−t/λ}
+
+    The six parameters (β₀, β₁, β₂, β₃, λ₁, λ₂) are fitted to the
+    supplied (maturity, zero_rate) pairs by global optimisation
+    (differential evolution).
+
+    The instantaneous forward rate has the closed-form expression
+
+        f(0, t) = β₀ + β₁ e^{−t/λ₁}
+                     + β₂ (t/λ₁) e^{−t/λ₁}
+                     + β₃ (t/λ₂) e^{−t/λ₂}
+
+    which is used directly — no numerical differentiation is required.
+
+    Parameters
+    ----------
+    maturities : list of float or ndarray
+        Pillar maturities in years.  Must be strictly increasing and
+        should already be bootstrapped zero rates (not par yields).
+    zero_rates : list of float or ndarray
+        Continuously-compounded zero rates at each pillar (decimal).
+
+    Examples
+    --------
+    >>> mats  = [0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0]
+    >>> rates = [0.043, 0.044, 0.045, 0.047, 0.049, 0.050, 0.051]
+    >>> curve = NSSCurve(mats, rates)
+    >>> 0.0 < curve(5.0) < 1.0
+    True
+    """
+
+    def __init__(
+        self,
+        maturities: "list[float] | NDArray",
+        zero_rates: "list[float] | NDArray",
+    ) -> None:
+        self._mats = np.asarray(maturities, dtype=float)
+        self._target = np.asarray(zero_rates, dtype=float)
+
+        if self._mats.shape != self._target.shape:
+            msg = (
+                "maturities and zero_rates must have the same length. "
+                f"Got {len(self._mats)} maturities and {len(self._target)} rates."
+            )
+            raise ValueError(msg)
+
+        self._params: NDArray = self._fit()
+
+    # ------------------------------------------------------------------
+    # Fitting
+    # ------------------------------------------------------------------
+
+    def _fit(self) -> "NDArray":
+        """Fit NSS parameters by minimising MSE on the supplied zero rates."""
+
+        def objective(params: "NDArray") -> float:
+            b0, b1, b2, b3, l1, l2 = params
+            if b0 <= 0.0 or l1 <= 0.0 or l2 <= 0.0 or abs(l1 - l2) < 1e-3:
+                return 1e10
+            pred = _nss_zero_rate(self._mats, params)
+            return float(np.mean((pred - self._target) ** 2))
+
+        bounds = [
+            (1e-4, 0.20),    # β₀  long-run level
+            (-0.15, 0.15),   # β₁  short-end slope
+            (-0.15, 0.15),   # β₂  medium-term hump
+            (-0.15, 0.15),   # β₃  second hump
+            (0.1, 10.0),     # λ₁
+            (0.1, 10.0),     # λ₂
+        ]
+
+        res = differential_evolution(
+            objective,
+            bounds,
+            seed=42,
+            maxiter=3000,
+            tol=1e-12,
+            popsize=20,
+            mutation=(0.5, 1.5),
+            recombination=0.9,
+        )
+        return res.x
+
+    # ------------------------------------------------------------------
+    # Public interface  (mirrors DiscountCurve)
+    # ------------------------------------------------------------------
+
+    @property
+    def nss_params(self) -> dict[str, float]:
+        """Return fitted NSS parameters as a labelled dict."""
+        b0, b1, b2, b3, l1, l2 = self._params
+        return {
+            "beta0": b0,
+            "beta1": b1,
+            "beta2": b2,
+            "beta3": b3,
+            "lambda1": l1,
+            "lambda2": l2,
+        }
+
+    def zero_rate(self, t: "float | NDArray") -> "float | NDArray":
+        """Return the NSS continuously-compounded zero rate at maturity t."""
+        return np.clip(_nss_zero_rate(t, self._params), 0.0, None)
+
+    def __call__(self, t: "float | NDArray") -> "float | NDArray":
+        """Return the discount factor P(0, T) = exp(−z(T) · T)."""
+        t_arr = np.asarray(t, dtype=float)
+        return np.exp(-self.zero_rate(t_arr) * t_arr)
+
+    def instantaneous_forward_rate(
+        self, t: "float | NDArray"
+    ) -> "float | NDArray":
+        """
+        Return the instantaneous forward rate f(0, T).
+
+        Computed analytically from the NSS closed form — no numerical
+        differentiation is needed.
+        """
+        return _nss_forward_rate(t, self._params)
+
+    def forward_rate(
+        self,
+        t1: "float | NDArray",
+        t2: "float | NDArray",
+    ) -> "float | NDArray":
+        """Return the simply-compounded forward rate for the period [t1, t2]."""
+        t1_arr = np.asarray(t1, dtype=float)
+        t2_arr = np.asarray(t2, dtype=float)
+        if np.any(t2_arr <= t1_arr):
+            msg = f"t2 must be greater than t1. Got t1={t1}, t2={t2}."
+            raise ValueError(msg)
+        P1 = self(t1_arr)
+        P2 = self(t2_arr)
+        return (P1 / P2 - 1.0) / (t2_arr - t1_arr)
+
+    def par_swap_rate(
+        self,
+        swap_start: float,
+        payment_dates: "list[float]",
+        day_count_fractions: "list[float]",
+    ) -> float:
+        """Compute the par swap rate for a vanilla interest rate swap."""
+        P_start = self(swap_start)
+        P_end = self(payment_dates[-1])
+        annuity = sum(
+            delta * self(T)
+            for T, delta in zip(payment_dates, day_count_fractions, strict=True)
+        )
+        return float((P_start - P_end) / annuity)
+
+    def annuity_factor(
+        self,
+        payment_dates: "list[float]",
+        day_count_fractions: "list[float]",
+    ) -> float:
+        """Compute the present value annuity factor for a payment schedule."""
+        return float(
+            sum(
+                delta * self(T)
+                for T, delta in zip(payment_dates, day_count_fractions, strict=True)
+            )
+        )
+
+    def summary(self) -> "dict[str, NDArray]":
+        """Return a summary of the curve at its pillar points."""
+        return {
+            "maturities": self._mats.copy(),
+            "zero_rates": self._target.copy(),
+            "nss_zero_rates": self.zero_rate(self._mats),
+            "discount_factors": self(self._mats),
+            "forward_rates": self.instantaneous_forward_rate(self._mats),
+        }
 
 
 _PERIOD_UNIT_ALIASES: dict[str, str] = {

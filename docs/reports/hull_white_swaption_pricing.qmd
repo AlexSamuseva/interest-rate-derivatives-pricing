@@ -45,12 +45,24 @@ bibliography: references.bib
 
 # Introduction {.unnumbered}
 
-The `interest-rate-derivatives` package implements a complete pricing
-toolkit for European swaptions under the **Hull-White one-factor**
-short-rate model [@HullWhite1990]. The mathematical theory underlying the
-implementation is documented separately in `docs/theory.md`; this report
-focuses exclusively on demonstrating the code by executing the pipeline
-end-to-end on real market data and reporting the numerical results.
+This project builds on the Master's thesis of @LopezLopez2016 —
+*Swaptions Pricing under the Single Factor Hull-White Model through the
+Analytical Formula and Finite Difference Methods*, Mälardalen University
+— which provides the theoretical framework and implementation blueprint:
+the Hull-White short-rate model, calibration to market swaption prices,
+Jamshidian's analytical decomposition, and numerical validation.
+
+@LopezLopez2016 presented the methodology through VBA and Python code
+snippets spread across appendices — illustrative but not directly
+executable as a unified system and not reproducible in any practical
+sense. This project takes that foundation, restructures it into a fully
+installable Python library (`interest-rate-derivatives`), and makes it
+end-to-end reproducible.
+
+The mathematical theory underlying the implementation is documented 
+separately in `docs/theory.md`; this report focuses exclusively on 
+demonstrating the code by executing the pipeline end-to-end on real market 
+data and reporting the numerical results.
 
 The pipeline consists of five stages, each of which corresponds to a
 distinct module of the package:
@@ -96,7 +108,8 @@ from matplotlib.ticker import FuncFormatter
 from interest_rate_derivatives.market_data import MarketDataClient
 from interest_rate_derivatives.pricing.calibration_basket import build_atm_basket
 from interest_rate_derivatives.utils.curves import (
-    DiscountCurve,
+    bootstrap_zero_rates,
+    NSSCurve,
     generate_payment_schedule,
 )
 from interest_rate_derivatives.models.hull_white import HullWhiteModel
@@ -132,9 +145,22 @@ RNG_SEED = 42  # reused throughout for reproducibility
 The first stage of the pipeline downloads **US Treasury Constant Maturity
 yields** from the Federal Reserve Bank of St. Louis (FRED) database. The
 `MarketDataClient` queries eight standard tenors — 1M, 3M, 6M, 1Y, 2Y, 5Y,
-10Y, and 30Y — and returns the most recent observation for each. These
-constitute the pillar points from which the entire discount curve is
-built.
+10Y, and 30Y — and returns the most recent observation for each.
+
+::: {.callout-important}
+## CMT yields are par yields, not zero rates
+
+The yields reported by FRED for these series are **Constant Maturity Treasury
+(CMT) par yields** — the coupon rate that would price a hypothetical Treasury
+bond at par.  They are quoted on a **semi-annual bond-equivalent basis** and
+are *not* continuously-compounded zero-coupon rates.  Passing par yields
+directly into the discount-curve construction would systematically overstate
+discount factors $P(0, T)$ and misprice the forward curve.  Stage 2 addresses
+this with a bootstrapping step before curve fitting.
+:::
+
+These pillar points constitute the raw market input from which the discount
+curve is built.
 
 ```{python}
 #| label: fetch-fred
@@ -183,55 +209,103 @@ plt.show()
 
 # Stage 2 — Building the Discount Curve {.unnumbered}
 
-The pillar yields are passed to `DiscountCurve`, which fits a cubic
-spline through the continuously-compounded zero rates and converts to
-discount factors via $P(0, T) = e^{-z(T)\, T}$. The cubic spline is
-chosen because the Hull-White drift $\theta(t)$ requires the
-instantaneous forward rate $f(0, T) = -\partial \ln P(0,T) / \partial T$,
-which in turn requires a smooth, differentiable zero curve.
+Constructing the discount curve from CMT data is a two-step process.
+
+**Step 1 — Bootstrapping par yields to zero rates.**
+CMT yields are par yields that assume semi-annual coupon payments.  The
+`bootstrap_zero_rates` utility converts them to continuously-compounded zero
+rates using standard conventions:
+
+* Money-market tenors ($T \le 1$ Y) are treated as simple-interest
+  zero-coupon instruments:
+  $$P(0, T) = \frac{1}{1 + y \cdot T}, \qquad z(T) = \frac{\ln(1 + y T)}{T}.$$
+
+* Coupon-bearing Treasuries ($T > 1$ Y) are bootstrapped iteratively using the
+  semi-annual par-bond equation:
+  $$1 = \frac{y}{2} \sum_{i=1}^{2T-1} P\!\left(0,\tfrac{i}{2}\right)
+       + \left(1 + \frac{y}{2}\right) P(0, T),$$
+  where discount factors at intermediate semi-annual dates are obtained by
+  log-linear (flat-forward) interpolation of already-bootstrapped values.
+
+**Step 2 — Nelson-Siegel-Svensson (NSS) curve fit.**
+Rather than a cubic spline (which can produce oscillatory artefacts between
+sparse pillars), the bootstrapped zero rates are fitted with the
+**Nelson-Siegel-Svensson** parametric model [@Nelson1987; @Svensson1994]:
+
+$$z(t) = \beta_0
+         + \beta_1 \frac{1 - e^{-t/\lambda_1}}{t/\lambda_1}
+         + \beta_2 \left(\frac{1 - e^{-t/\lambda_1}}{t/\lambda_1}
+                         - e^{-t/\lambda_1}\right)
+         + \beta_3 \left(\frac{1 - e^{-t/\lambda_2}}{t/\lambda_2}
+                         - e^{-t/\lambda_2}\right)$$
+
+The NSS model has a closed-form instantaneous forward rate — essential for
+the Hull-White drift $\theta(t)$ — obtained analytically as
+$f(0,t) = \partial_t[t\,z(t)]$:
+
+$$f(0,t) = \beta_0
+          + \beta_1 e^{-t/\lambda_1}
+          + \beta_2 \frac{t}{\lambda_1} e^{-t/\lambda_1}
+          + \beta_3 \frac{t}{\lambda_2} e^{-t/\lambda_2}$$
+
+The six parameters $(\beta_0, \beta_1, \beta_2, \beta_3, \lambda_1,
+\lambda_2)$ are fitted by global optimisation (differential evolution) on the
+bootstrapped pillar zero rates.
 
 ```{python}
 #| label: build-curve
 
 maturities = curve_df["Maturity"].tolist()
-zero_rates = curve_df["Rate"].tolist()
+par_yields  = curve_df["Rate"].tolist()
 
-curve = DiscountCurve(maturities=maturities, zero_rates=zero_rates)
+# Step 1: bootstrap CMT par yields → continuously-compounded zero rates.
+zero_rates = bootstrap_zero_rates(maturities=maturities, par_yields=par_yields)
 
-# Sanity check at the pillar points.
+# Step 2: fit a Nelson-Siegel-Svensson curve to the bootstrapped zero rates.
+curve = NSSCurve(maturities=maturities, zero_rates=zero_rates)
+
+# Sanity check: compare bootstrapped pillars with NSS fit.
 sanity = pd.DataFrame({
-    "Pillar (years)":  maturities,
-    "Pillar rate (%)": [r * 100 for r in zero_rates],
-    "Spline rate (%)": [float(curve.zero_rate(t)) * 100 for t in maturities],
-    "P(0, T)":         [float(curve(t)) for t in maturities],
+    "Pillar (years)":       maturities,
+    "Par yield (%)":        [r * 100 for r in par_yields],
+    "Bootstrapped z (%)":   [r * 100 for r in zero_rates],
+    "NSS z (%)":            [float(curve.zero_rate(t)) * 100 for t in maturities],
+    "P(0, T)":              [float(curve(t)) for t in maturities],
 })
 sanity
 ```
 
-@fig-curves shows the interpolated zero curve, the implied
-instantaneous forward curve, and the discount factor curve. The fact
-that the spline passes exactly through the pillar points (left panel)
-confirms the interpolator is correctly fitted; the forward curve (centre
-panel) is computed analytically from the spline derivative, which is
-both more accurate and faster than finite differences.
+The fitted NSS parameters are shown below.
+
+```{python}
+#| label: nss-params
+
+pd.DataFrame([curve.nss_params]).T.rename(columns={0: "Value"}).round(6)
+```
+
+@fig-curves shows the NSS zero curve fitted to the bootstrapped pillar zero
+rates, the corresponding instantaneous forward curve (computed analytically),
+and the discount factor curve.  The forward curve (centre panel) is smooth and
+well-behaved between the sparse pillar points — a key advantage of the NSS
+parametric form over cubic-spline interpolation.
 
 ```{python}
 #| label: fig-curves
-#| fig-cap: "Three views of the constructed discount curve. Left: zero rate curve. Centre: instantaneous forward rate. Right: discount factor curve."
+#| fig-cap: "Three views of the constructed discount curve. Left: NSS zero rate curve overlaid on bootstrapped pillar zero rates. Centre: instantaneous forward rate (analytical NSS derivative). Right: discount factor curve."
 #| fig-width: 11
 #| fig-height: 3.3
 
-t_grid = np.linspace(0.05, 30.0, 300)
-z_grid = curve.zero_rate(t_grid)
-f_grid = curve.instantaneous_forward_rate(t_grid)
+t_grid  = np.linspace(0.05, 30.0, 300)
+z_grid  = curve.zero_rate(t_grid)
+f_grid  = curve.instantaneous_forward_rate(t_grid)
 df_grid = curve(t_grid)
 
 fig, axes = plt.subplots(1, 3, figsize=(13, 3.5))
 
 axes[0].plot(t_grid, z_grid * 100, color="#1f4e79", linewidth=2,
-             label="Spline z(T)")
+             label="NSS z(T)")
 axes[0].scatter(maturities, np.array(zero_rates) * 100,
-                color="#c1272d", zorder=3, label="Pillars")
+                color="#c1272d", zorder=3, label="Bootstrapped pillars")
 axes[0].set_title("Zero rate z(T)")
 axes[0].set_xlabel("Maturity (years)"); axes[0].set_ylabel("Rate (%)")
 axes[0].legend(loc="best")
@@ -253,7 +327,7 @@ plt.show()
 # Stage 3 — Building the Calibration Basket {.unnumbered}
 
 Calibration of the Hull-White model requires a basket of swaption prices.
-Following the approach of @BrigoMercurio2006 [Ch. 10], we construct a
+Following the approach of @BrigoMercurio2006 [Ch. 3], we construct a
 standard grid of at-the-money swaptions whose prices are derived from
 illustrative normal (Bachelier) implied volatilities. The exact volatility
 levels do not affect the validity of the calibration methodology — they
@@ -487,17 +561,48 @@ plt.show()
 # Stage 6 — Monte Carlo Validation {.unnumbered}
 
 The Jamshidian price is an exact analytical result under the Hull-White
-model. To validate it numerically, we simulate the short rate dynamics
+model. To validate it numerically we simulate the short rate forward to
+the swaption expiry and evaluate the swaption payoff path-by-path using
+the analytical Hull-White ZCB formula conditional on each terminal
+$r(T_0)$. Antithetic variates halve the estimator variance at no extra
+model cost.
+
+**Measure consistency.**
+The price formula is
 
 $$
-dr(t) = \bigl[\theta(t) - a\, r(t)\bigr]\, dt + \sigma\, dW(t)
+V(0) = P(0,T_0)\cdot E^{Q^{T_0}}\!\bigl[\text{payoff}(r(T_0))\bigr]
 $$
 
-forward to the swaption expiry using the Euler-Maruyama scheme, then
-evaluate the swaption payoff path-by-path using the analytical
-Hull-White ZCB formula conditional on each terminal $r(T_0)$. Antithetic
-variates are used to halve the estimator variance at no extra model
-cost.
+where $Q^{T_0}$ is the $T_0$-**forward measure**.  Simulating under the
+risk-neutral measure $Q$ instead — which uses the drift
+$\theta(t) - a\,r(t)$ — and then applying the *deterministic* discount
+$P(0,T_0)$ produces a systematic bias, because the stochastic discount
+factor $e^{-\int_0^{T_0}r(s)\,ds}$ and the payoff are correlated under
+$Q$.  By Girsanov's theorem, the change from $Q$ to $Q^{T_0}$ modifies
+the short-rate drift by the term $-\sigma^2 B(t,T_0)$, where
+
+$$
+B(t,T_0)=\frac{1-e^{-a(T_0-t)}}{a},
+$$
+
+so the SDE simulated here is [@BrigoMercurio2006, Sec. 3.3.2]
+
+$$
+dr(t)=\bigl[\theta(t)-a\,r(t)-\sigma^2 B(t,T_0)\bigr]\,dt+\sigma\,dW^{T_0}(t).
+$$
+
+With the corrected drift, $P(0,T_0)$ is the exact (deterministic) discount
+factor and the Monte Carlo estimator is unbiased.
+
+**Initial condition.**
+The initial short rate $r(0)$ is the instantaneous forward rate
+$f(0,0)$. For the NSS model this has the closed-form limit
+
+$$f(0,0) = \lim_{t\to 0}f(0,t) = \beta_0 + \beta_1,$$
+
+which the implementation evaluates exactly at $t=0$, consistent with
+the Hull-White construction $r(0)=f^M(0,0)$ [@BrigoMercurio2006, Ch. 3].
 
 ```{python}
 #| label: monte-carlo
@@ -511,8 +616,12 @@ mc = MonteCarloPricer(
     antithetic=True,
 )
 
-# r(0) is the instantaneous forward rate at t=0.
-r0 = float(curve.instantaneous_forward_rate(1/12))  # 1-month rate — first FRED pillar
+# r(0) = f(0, 0): the instantaneous forward rate at the origin.
+# The NSS formula has a well-defined limit as t → 0:
+#   f(0, 0) = β₀ + β₁,
+# which the NSSCurve evaluates exactly at t = 0.  This is the
+# theoretically correct initial condition for the Hull-White SDE.
+r0 = float(curve.instantaneous_forward_rate(0.0))
 
 mc_res = mc.price(
     option_expiry=EXPIRY,
