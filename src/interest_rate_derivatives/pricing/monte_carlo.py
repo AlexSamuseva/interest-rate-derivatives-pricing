@@ -17,14 +17,14 @@ the **T₀-forward measure** Q^{T₀}, under which:
 
 2. The short rate SDE picks up a Girsanov correction relative to Q:
 
-       dr(t) = [θ(t) − a·r(t) − σ²·B(t, T₀)] dt + σ dW^{T₀}(t)
+       dr(t) = [theta(t) - a*r(t) - sigma^2*B(t, T0)] dt + sigma dW^{T0}(t)
 
-   where  B(t, T₀) = (1 − e^{−a(T₀−t)}) / a  is the Hull-White
+   where  B(t, T0) = (1 - e^{-a(T0-t)}) / a  is the Hull-White
    bond-duration factor (see Brigo & Mercurio 2006, Section 3.3.2).
 
-Without the −σ²·B(t, T₀) correction the simulation runs under Q but
-the discount is deterministic (P(0, T₀)), creating a systematic bias
-whose magnitude scales with σ² and can easily exceed several standard
+Without the -sigma^2*B(t, T0) correction the simulation runs under Q but
+the discount is deterministic (P(0, T0)), creating a systematic bias
+whose magnitude scales with sigma^2 and can easily exceed several standard
 errors with 50 000 paths.
 
 At each simulated path, the swaption payoff is evaluated analytically
@@ -34,7 +34,7 @@ simulating beyond T₀ and is exact conditional on r(T₀).
 Variance Reduction
 ------------------
 Antithetic variates are used by default. For each set of random draws Z,
-a mirrored set −Z is also simulated. This halves the variance of the
+a mirrored set -Z is also simulated. This halves the variance of the
 estimator at no additional model evaluation cost.
 
 Validation
@@ -133,13 +133,13 @@ class MonteCarloPricer:
 
         Discretises the Hull-White SDE under Q^{T₀}:
 
-            r(t+dt) = r(t) + [θ(t) − a·r(t) − σ²·B(t,T₀)]·dt + σ·√dt·Z
+            r(t+dt) = r(t) + [theta(t) - a*r(t) - sigma^2*B(t,T0)]*dt + sigma*sqrt(dt)*Z
 
         where:
-            θ(t)     = model.theta(t)  (risk-neutral drift)
-            B(t,T₀)  = (1 − e^{−a(T₀−t)}) / a  (HW bond duration)
-            −σ²·B    = Girsanov correction from Q to Q^{T₀}
-            Z        ~ N(0,1)
+            theta(t)  = model.theta(t)  (risk-neutral drift)
+            B(t,T0)   = (1 - e^{-a*(T0-t)}) / a  (HW bond duration)
+            -sigma^2*B = Girsanov correction from Q to Q^{T0}
+            Z         ~ N(0,1)
 
         Simulating under Q^{T₀} is essential because the price formula
         uses the *deterministic* discount P(0, T₀):
@@ -147,7 +147,7 @@ class MonteCarloPricer:
             V(0) = P(0, T₀) · E^{Q^{T₀}}[payoff]
 
         If antithetic=True, each set of random draws Z is paired with
-        −Z to reduce variance. The effective number of paths is n_paths
+        -Z to reduce variance. The effective number of paths is n_paths
         regardless of the antithetic setting.
 
         Parameters
@@ -166,13 +166,13 @@ class MonteCarloPricer:
         dt = option_expiry / self.n_steps
         time_grid = np.linspace(0.0, option_expiry, self.n_steps + 1)
 
-        sigma2 = self.model.sigma ** 2
+        sigma2 = self.model.sigma**2
 
         # Number of base paths — antithetic doubles them
         n_base = self.n_paths // 2 if self.antithetic else self.n_paths
 
         def _step(r_vec: NDArray, t: float, z: NDArray) -> NDArray:
-            # Girsanov drift correction: −σ²·B(t, T₀)
+            # Girsanov drift correction: -sigma^2 * B(t, T0)
             girsanov = sigma2 * self.model.B(t, option_expiry)
             drift = (self.model.theta(t) - self.model.a * r_vec - girsanov) * dt
             diffusion = self.model.sigma * np.sqrt(dt) * z
@@ -215,8 +215,8 @@ class MonteCarloPricer:
         Q^{T₀} (see _simulate_paths). For each terminal r_j = r(T₀),
         the swaption payoff is evaluated analytically:
 
-            payoff_j = max(1 − CB(T₀, r_j), 0)   [payer]
-            payoff_j = max(CB(T₀, r_j) − 1, 0)   [receiver]
+            payoff_j = max(1 - CB(T0, r_j), 0)   [payer]
+            payoff_j = max(CB(T0, r_j) - 1, 0)   [receiver]
 
         where CB(T₀, r_j) = Σᵢ cᵢ · P(T₀, Tᵢ; r_j).
 

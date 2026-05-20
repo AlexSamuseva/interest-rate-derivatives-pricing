@@ -59,9 +59,9 @@ sense. This project takes that foundation, restructures it into a fully
 installable Python library (`interest-rate-derivatives`), and makes it
 end-to-end reproducible.
 
-The mathematical theory underlying the implementation is documented 
-separately in `docs/theory.md`; this report focuses exclusively on 
-demonstrating the code by executing the pipeline end-to-end on real market 
+The mathematical theory underlying the implementation is documented
+separately in `docs/theory.md`; this report focuses exclusively on
+demonstrating the code by executing the pipeline end-to-end on real market
 data and reporting the numerical results.
 
 The pipeline consists of five stages, each of which corresponds to a

@@ -114,8 +114,8 @@ def bootstrap_zero_rates(
     boot_mats: list[float] = []
     boot_dfs: list[float] = []
 
-    for T, y in zip(maturities, par_yields):
-        if T <= short_end_cutoff:
+    for T, y in zip(maturities, par_yields, strict=True):
+        if short_end_cutoff >= T:
             df = 1.0 / (1.0 + y * T)
         else:
             n_periods = round(T * 2)
@@ -129,13 +129,13 @@ def bootstrap_zero_rates(
         boot_mats.append(float(T))
         boot_dfs.append(float(df))
 
-    return [-np.log(df) / T for T, df in zip(boot_mats, boot_dfs)]
+    return [-np.log(df) / T for T, df in zip(boot_mats, boot_dfs, strict=True)]
 
 
 def _nss_zero_rate(
-    t: "float | NDArray",
-    params: "NDArray",
-) -> "float | NDArray":
+    t: float | NDArray,
+    params: NDArray,
+) -> float | NDArray:
     """Evaluate the NSS zero-rate formula at maturity t."""
     b0, b1, b2, b3, l1, l2 = params
     t_arr = np.asarray(t, dtype=float)
@@ -152,9 +152,9 @@ def _nss_zero_rate(
 
 
 def _nss_forward_rate(
-    t: "float | NDArray",
-    params: "NDArray",
-) -> "float | NDArray":
+    t: float | NDArray,
+    params: NDArray,
+) -> float | NDArray:
     """
     Evaluate the NSS instantaneous forward rate at maturity t.
 
@@ -181,8 +181,8 @@ class NSSCurve:
 
     where
 
-        φ(t, λ) = (1 − e^{−t/λ}) / (t/λ)
-        ψ(t, λ) = φ(t, λ) − e^{−t/λ}
+        phi(t, lam) = (1 - e^{-t/lam}) / (t/lam)
+        psi(t, lam) = phi(t, lam) - e^{-t/lam}
 
     The six parameters (β₀, β₁, β₂, β₃, λ₁, λ₂) are fitted to the
     supplied (maturity, zero_rate) pairs by global optimisation
@@ -190,9 +190,9 @@ class NSSCurve:
 
     The instantaneous forward rate has the closed-form expression
 
-        f(0, t) = β₀ + β₁ e^{−t/λ₁}
-                     + β₂ (t/λ₁) e^{−t/λ₁}
-                     + β₃ (t/λ₂) e^{−t/λ₂}
+        f(0, t) = beta0 + beta1 * e^{-t/lam1}
+                       + beta2 * (t/lam1) * e^{-t/lam1}
+                       + beta3 * (t/lam2) * e^{-t/lam2}
 
     which is used directly — no numerical differentiation is required.
 
@@ -215,8 +215,8 @@ class NSSCurve:
 
     def __init__(
         self,
-        maturities: "list[float] | NDArray",
-        zero_rates: "list[float] | NDArray",
+        maturities: list[float] | NDArray,
+        zero_rates: list[float] | NDArray,
     ) -> None:
         self._mats = np.asarray(maturities, dtype=float)
         self._target = np.asarray(zero_rates, dtype=float)
@@ -234,23 +234,23 @@ class NSSCurve:
     # Fitting
     # ------------------------------------------------------------------
 
-    def _fit(self) -> "NDArray":
+    def _fit(self) -> NDArray:
         """Fit NSS parameters by minimising MSE on the supplied zero rates."""
 
-        def objective(params: "NDArray") -> float:
-            b0, b1, b2, b3, l1, l2 = params
+        def objective(params: NDArray) -> float:
+            b0, _b1, _b2, _b3, l1, l2 = params
             if b0 <= 0.0 or l1 <= 0.0 or l2 <= 0.0 or abs(l1 - l2) < 1e-3:
                 return 1e10
             pred = _nss_zero_rate(self._mats, params)
             return float(np.mean((pred - self._target) ** 2))
 
         bounds = [
-            (1e-4, 0.20),    # β₀  long-run level
-            (-0.15, 0.15),   # β₁  short-end slope
-            (-0.15, 0.15),   # β₂  medium-term hump
-            (-0.15, 0.15),   # β₃  second hump
-            (0.1, 10.0),     # λ₁
-            (0.1, 10.0),     # λ₂
+            (1e-4, 0.20),  # β₀  long-run level
+            (-0.15, 0.15),  # β₁  short-end slope
+            (-0.15, 0.15),  # β₂  medium-term hump
+            (-0.15, 0.15),  # β₃  second hump
+            (0.1, 10.0),  # λ₁
+            (0.1, 10.0),  # λ₂
         ]
 
         res = differential_evolution(
@@ -282,18 +282,16 @@ class NSSCurve:
             "lambda2": l2,
         }
 
-    def zero_rate(self, t: "float | NDArray") -> "float | NDArray":
+    def zero_rate(self, t: float | NDArray) -> float | NDArray:
         """Return the NSS continuously-compounded zero rate at maturity t."""
         return np.clip(_nss_zero_rate(t, self._params), 0.0, None)
 
-    def __call__(self, t: "float | NDArray") -> "float | NDArray":
-        """Return the discount factor P(0, T) = exp(−z(T) · T)."""
+    def __call__(self, t: float | NDArray) -> float | NDArray:
+        """Return the discount factor P(0, T) = exp(-z(T) * T)."""
         t_arr = np.asarray(t, dtype=float)
         return np.exp(-self.zero_rate(t_arr) * t_arr)
 
-    def instantaneous_forward_rate(
-        self, t: "float | NDArray"
-    ) -> "float | NDArray":
+    def instantaneous_forward_rate(self, t: float | NDArray) -> float | NDArray:
         """
         Return the instantaneous forward rate f(0, T).
 
@@ -304,9 +302,9 @@ class NSSCurve:
 
     def forward_rate(
         self,
-        t1: "float | NDArray",
-        t2: "float | NDArray",
-    ) -> "float | NDArray":
+        t1: float | NDArray,
+        t2: float | NDArray,
+    ) -> float | NDArray:
         """Return the simply-compounded forward rate for the period [t1, t2]."""
         t1_arr = np.asarray(t1, dtype=float)
         t2_arr = np.asarray(t2, dtype=float)
@@ -320,8 +318,8 @@ class NSSCurve:
     def par_swap_rate(
         self,
         swap_start: float,
-        payment_dates: "list[float]",
-        day_count_fractions: "list[float]",
+        payment_dates: list[float],
+        day_count_fractions: list[float],
     ) -> float:
         """Compute the par swap rate for a vanilla interest rate swap."""
         P_start = self(swap_start)
@@ -334,8 +332,8 @@ class NSSCurve:
 
     def annuity_factor(
         self,
-        payment_dates: "list[float]",
-        day_count_fractions: "list[float]",
+        payment_dates: list[float],
+        day_count_fractions: list[float],
     ) -> float:
         """Compute the present value annuity factor for a payment schedule."""
         return float(
@@ -345,7 +343,7 @@ class NSSCurve:
             )
         )
 
-    def summary(self) -> "dict[str, NDArray]":
+    def summary(self) -> dict[str, NDArray]:
         """Return a summary of the curve at its pillar points."""
         return {
             "maturities": self._mats.copy(),
