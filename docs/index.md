@@ -5,6 +5,7 @@
 :hidden:
 
 theory
+api
 ```
 
 ```{include} ../README.md

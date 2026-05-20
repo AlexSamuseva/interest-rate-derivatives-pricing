@@ -37,6 +37,7 @@ dependencies = [
   "python-dotenv",
   "numpy>=1.26.0,<2.0",
   "scipy",
+  "quarto-cli>=1.9.37",
 ]
 
 [project.urls]
@@ -57,13 +58,19 @@ dev = [
   "mypy",
   "prek>=0.3.11",
   "pre-commit>=4.6.0",
+  "jupyter>=1.1.1",
+  "nbformat>=5.10.4",
+  "matplotlib>=3.10.9",
+  "ipykernel>=7.2.0",
 ]
 docs = [
-  "sphinx>=7.0",
-  "myst_parser>=0.13",
-  "sphinx_copybutton",
-  "sphinx_autodoc_typehints",
-  "furo>=2023.08.17",
+    "sphinx>=7.0",
+    "myst_parser>=0.13",
+    "sphinx_copybutton",
+    "sphinx_autodoc_typehints",
+    "furo>=2023.08.17",
+    "jupyter",
+    "matplotlib",
 ]
 
 

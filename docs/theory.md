@@ -7,7 +7,18 @@ rate derivatives — specifically European swaptions — using the Hull-White
 one-factor short rate model and Jamshidian's decomposition. The framework
 presented here underpins all numerical implementations in this project.
 
-The pricing pipeline consists of four conceptual layers:
+The project builds on the master's thesis by Victor Lopez Lopez (Mälardalen
+University, 2016), supervised by Jan Röman, titled _"Swaptions pricing under the
+single factor Hull-White Model through the Analytical formula and Finite
+Difference Methods"_, which presents the same theoretical framework. The
+original thesis contained almost no reusable code — implementation was limited
+to short Python and VBA snippets included as PDF appendices. This project
+therefore implements the full pipeline from scratch in Python, following the
+mathematical framework described therein, and extends it with live yield curve
+construction via the FRED API, calibration against real traded swaption prices
+sourced from the DTCC public repository, and an interactive Streamlit dashboard.
+
+The resulting pipeline consists of four conceptual layers:
 
 1. **Market data** — the initial discount curve extracted from US Treasury
    yields via the FRED API
@@ -654,6 +665,11 @@ Extensions that address these limitations include:
 ---
 
 ## 13. References
+
+Lopez Lopez, V. (2016). Swaptions pricing under the single factor Hull-White
+Model through the Analytical formula and Finite Difference Methods. Master's
+thesis, Mälardalen University. Supervised by Jan Röman.
+https://www.diva-portal.org/smash/get/diva2:946248/FULLTEXT01.pdf
 
 Bachelier, L. (1900). _The Theory of Speculation_. Annales Scientifiques de
 l'École Normale Supérieure, 17, 21–86.

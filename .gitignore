@@ -184,3 +184,9 @@ Thumbs.db
 # Common editor files
 *~
 *.swp
+
+#Agents
+.claude/
+
+# Quarto rendered output
+docs/reports/_output/
