@@ -64,8 +64,7 @@ separately in `docs/theory.md`; this report focuses exclusively on
 demonstrating the code by executing the pipeline end-to-end on real market
 data and reporting the numerical results.
 
-The pipeline consists of five stages, each of which corresponds to a
-distinct module of the package:
+The pipeline consists of six stages, each of which corresponds to a distinct module of the package:
 
 | Stage | Module                                              | Purpose                                                                 |
 |------:|:----------------------------------------------------|:------------------------------------------------------------------------|
@@ -73,7 +72,8 @@ distinct module of the package:
 |     2 | `utils.curves.DiscountCurve`                        | Build a smooth $P(0,T)$ from the pillar zero rates.                     |
 |     3 | `pricing.calibration_basket`                        | Build ATM swaption basket using Black's normal (Bachelier) formula.     |
 |     4 | `pricing.calibration.HullWhiteCalibrator`           | Fit $(a,\sigma)$ to the calibration basket.                             |
-|     5 | `pricing.swaption.SwaptionPricer` + `MonteCarloPricer` | Price a swaption analytically and validate by Monte Carlo.           |
+|     5 | `pricing.swaption.SwaptionPricer`                   | Price a representative swaption using Jamshidian's decomposition.       |
+|     6 | `pricing.monte_carlo.MonteCarloPricer`              | Numerically validate the analytical price via Monte Carlo simulation.   |
 
 Each section that follows runs the corresponding stage live and reports
 the output. If the FRED request fails or returns no usable data the
@@ -170,7 +170,7 @@ client = MarketDataClient(provider="fred", api_key=os.getenv("FRED_API_KEY"))
 curve_df = client.get_term_structure()
 
 is_placeholder = (
-    len(curve_df) == 7
+    len(curve_df) == 8
     and np.isclose(curve_df["Rate"].iloc[0], 0.051)
 )
 data_source = "Placeholder (no FRED_API_KEY set or network unavailable)" \
@@ -224,8 +224,8 @@ rates using standard conventions:
   semi-annual par-bond equation:
   $$1 = \frac{y}{2} \sum_{i=1}^{2T-1} P\!\left(0,\tfrac{i}{2}\right)
        + \left(1 + \frac{y}{2}\right) P(0, T),$$
-  where discount factors at intermediate semi-annual dates are obtained by
-  log-linear (flat-forward) interpolation of already-bootstrapped values.
+  where discount factors at intermediate semi-annual dates are obtained by assuming
+  a piecewise-flat forward rate between the available market pillars.
 
 **Step 2 — Nelson-Siegel-Svensson (NSS) curve fit.**
 Rather than a cubic spline (which can produce oscillatory artefacts between
@@ -327,9 +327,11 @@ plt.show()
 # Stage 3 — Building the Calibration Basket {.unnumbered}
 
 Calibration of the Hull-White model requires a basket of swaption prices.
-Following the approach of @BrigoMercurio2006 [Ch. 3], we construct a
-standard grid of at-the-money swaptions whose prices are derived from
-illustrative normal (Bachelier) implied volatilities. The exact volatility
+Following the approach of @BrigoMercurio2006 [Ch. 3], we construct
+a standard grid of at-the-money swaptions whose prices are derived from
+illustrative normal (Bachelier) implied volatilities
+(e.g., hardcoded at 50 bps across all expiries and tenors for this demonstration).
+The exact volatility
 levels do not affect the validity of the calibration methodology — they
 determine only the magnitude of the target prices, not the model's ability
 to fit them.
@@ -711,10 +713,12 @@ The full pipeline runs end-to-end: starting from a FRED API call for the discoun
 
 A few observations worth highlighting:
 
-- **The model fits the initial discount curve exactly.** This is a
-  consequence of the Hull-White time-dependent drift $\theta(t)$ and is
-  visible in the Stage 2 sanity check: the spline rate matches the
-  pillar rate at every input point. As a result, $(a, \sigma)$ alone are
+- **The model fits the smoothed initial discount curve exactly.** This is a
+  consequence of the Hull-White time-dependent drift $\theta(t)$.
+  While the Stage 2 sanity check shows that the NSS curve leaves minor
+  residual fitting errors relative to the raw bootstrapped market pillars,
+  the Hull-White model absorbs the resulting NSS curve directly.
+  As a result, $(a, \sigma)$ alone are
   responsible for fitting the *volatility surface*, and the resulting
   values fall in the standard range for USD rates.
 
