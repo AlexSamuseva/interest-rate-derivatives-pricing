@@ -2,7 +2,7 @@
 
 import datetime
 import io
-from typing import Any, cast
+from typing import cast
 
 import numpy as np
 import pandas as pd
@@ -99,18 +99,30 @@ def get_yield_curve(
 def build_discount_curve_from_fred(
     provider: str, date: str, api_key: str | None = None
 ):
-    df = cast("pd.DataFrame", get_yield_curve(provider, date, api_key=api_key))
-    mats = cast("list[float]", df["Maturity"].tolist())
-    par_yields = cast("list[float]", df["Rate"].tolist())
-    zero_rates = bootstrap_zero_rates(mats, par_yields)
-    disc = DiscountCurve(mats, zero_rates)
-    nss = NSSCurve(mats, zero_rates)
+    curve_df = cast("pd.DataFrame", get_yield_curve(provider, date, api_key=api_key))
+    mats = cast("list[float]", curve_df["Maturity"].tolist())
+    par_yields = cast("list[float]", curve_df["Rate"].tolist())
+    boot_zero_rates = bootstrap_zero_rates(mats, par_yields)
+    discount_curve = DiscountCurve(mats, boot_zero_rates)
+    nss_curve = NSSCurve(mats, boot_zero_rates)
     return {
-        "pillars": df,
-        "zero_rates": zero_rates,
-        "discount_curve": disc,
-        "nss_curve": nss,
+        "pillars": curve_df,
+        "zero_rates": boot_zero_rates,
+        "discount_curve": discount_curve,
+        "nss_curve": nss_curve,
     }
+
+
+def estimate_initial_short_rate(
+    discount_curve: DiscountCurve, dt: float = 1e-4
+) -> float:
+    """Estimate r(0) from the local slope of the discount curve near 0."""
+    p0 = float(discount_curve(0.0))
+    p_dt = float(discount_curve(dt))
+    if p0 <= 0.0 or p_dt <= 0.0:
+        msg = "Discount factors must be positive to estimate initial short rate."
+        raise ValueError(msg)
+    return float(-np.log(p_dt / p0) / dt)
 
 
 # Multi-tab content: viewer, construction, pricer, calibration, monte-carlo
@@ -330,7 +342,7 @@ with tabs[3]:
                     _provider, date_str, api_key_param
                 )
                 disc = cast("DiscountCurve", built["discount_curve"])
-                basket = build_atm_basket(cast("Any", disc), frequency=freq)
+                basket = build_atm_basket(lambda t: float(disc(t)), frequency=freq)
                 st.write(f"Built basket with {len(basket)} instruments")
                 a0 = st.number_input("Initial a", value=0.1)
                 s0 = st.number_input("Initial sigma", value=0.01)
@@ -389,7 +401,7 @@ with tabs[4]:
             k = pricer.par_swap_rate(opt_exp, payment_dates, dcfs)
             analytical = float(
                 cast(
-                    "Any",
+                    "float",
                     pricer.price(
                         opt_exp,
                         payment_dates,
@@ -404,16 +416,26 @@ with tabs[4]:
                 model, n_paths=int(n_paths), seed=None if seed == 0 else int(seed)
             )
             with st.spinner("Simulating..."):
-                # try to obtain r0 from model forward rate; fall back to par rate
                 try:
-                    r0 = float(cast("Any", model._forward_rate_from_curve(0.0)))
-                except (AttributeError, TypeError, ValueError):
-                    r0 = 0.05
-                mc_res = mc.price(
-                    opt_exp, payment_dates, dcfs, k, r0=r0, is_payer=is_payer_mc
-                )
-            mc_price = float(cast("Any", mc_res["price"]))
-            mc_std_error = float(cast("Any", mc_res["std_error"]))
+                    mc_res = mc.price(
+                        opt_exp,
+                        payment_dates,
+                        dcfs,
+                        k,
+                        r0=estimate_initial_short_rate(disc),
+                        is_payer=is_payer_mc,
+                    )
+                except (TypeError, ValueError, ZeroDivisionError, OverflowError):
+                    mc_res = mc.price(
+                        opt_exp,
+                        payment_dates,
+                        dcfs,
+                        k,
+                        r0=0.05,
+                        is_payer=is_payer_mc,
+                    )
+            mc_price = float(cast("float", mc_res["price"]))
+            mc_std_error = float(cast("float", mc_res["std_error"]))
             st.metric("Analytical price", f"{analytical:.8f}")
             st.metric("MC price", f"{mc_price:.8f}")
             st.write("MC std error", mc_std_error)
