@@ -60,7 +60,7 @@ date_input = st.sidebar.date_input(
 )
 
 # Fetch data button
-if st.sidebar.button("🔄 Fetch Data", use_container_width=True):
+if st.sidebar.button("🔄 Fetch Data", width="stretch"):
     st.session_state.fetch_requested = True
 
 # Display API key status
@@ -163,7 +163,7 @@ with tabs[0]:
                     fig.update_layout(
                         title=f"Treasury Yield Curve - {date_input.strftime('%B %d, %Y')}"
                     )
-                    st.plotly_chart(fig, use_container_width=True)
+                    st.plotly_chart(fig, width="stretch")
 
                 with col2:
                     st.subheader("Curve Statistics")
@@ -188,7 +188,7 @@ with tabs[0]:
                 display_df["Maturity"] = (
                     display_df["Maturity"].round(2).astype(str) + " years"
                 )
-                st.dataframe(display_df, use_container_width=True)
+                st.dataframe(display_df, width="stretch")
 
             except (AttributeError, KeyError, TypeError, ValueError) as e:
                 st.error(f"❌ Error fetching data: {e!s}")
@@ -225,7 +225,7 @@ with tabs[1]:
                         name="Bootstrapped Zero Rates",
                     )
                 )
-                st.plotly_chart(fig, use_container_width=True)
+                st.plotly_chart(fig, width="stretch")
 
                 # Discount & NSS
                 t_plot = np.linspace(0.01, 30.0, 200)
@@ -249,7 +249,7 @@ with tabs[1]:
                         x=df_plot["T"], y=df_plot["NSS_Discount"], name="Discount (NSS)"
                     )
                 )
-                st.plotly_chart(fig2, use_container_width=True)
+                st.plotly_chart(fig2, width="stretch")
 
                 st.subheader("NSS Summary")
                 st.json(nss.summary())
