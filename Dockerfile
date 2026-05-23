@@ -1,29 +1,54 @@
-FROM python:3.12-slim
+# syntax=docker/dockerfile:1
 
-# Keep Python output unbuffered and avoid writing .pyc files.
+FROM python:3.12-slim AS base
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
 WORKDIR /app
 
-# Create an unprivileged runtime user.
-RUN groupadd --gid 10001 appuser \
-    && useradd --uid 10001 --gid appuser --create-home --shell /usr/sbin/nologin appuser
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
 
-# Copy only packaging metadata first for better build caching.
 COPY pyproject.toml README.md LICENSE ./
 COPY src ./src
+COPY docs ./docs
 
-# Install the project package (src-layout) and all runtime dependencies.
 RUN pip install --no-cache-dir --upgrade pip \
     && pip install --no-cache-dir .
 
-# Ensure app files are owned by the runtime user.
-RUN chown -R appuser:appuser /app
+RUN groupadd --gid 10001 appuser \
+    && useradd --uid 10001 --gid appuser --create-home --shell /usr/sbin/nologin appuser \
+    && chown -R appuser:appuser /app
+
+
+FROM base AS streamlit
 
 USER appuser
 
 EXPOSE 8501
 
-# Run Streamlit app.
 CMD ["streamlit", "run", "src/interest_rate_derivatives/app.py", "--server.address=0.0.0.0", "--server.port=8501"]
+
+
+FROM base AS report-build
+
+USER root
+
+# If quarto-cli in pip is not enough in your environment, replace this with a Quarto install step.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends nodejs npm \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN pip install --no-cache-dir quarto-cli
+
+WORKDIR /app/docs/reports
+
+RUN quarto render "hull_white_swaption_pricing.qmd" --output-dir /app/report-output
+
+FROM nginx:1.27-alpine AS report
+
+COPY --from=report-build /app/report-output /usr/share/nginx/html
+
+EXPOSE 80
