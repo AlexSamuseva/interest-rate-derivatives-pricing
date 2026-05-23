@@ -31,12 +31,11 @@ jobs:
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_TOKEN }}
 
-      - uses: docker/build-and-push-action@v5
+      - uses: docker/build-push-action@v5
         with:
           context: .
           push: true
           # tags: ${{ steps.meta.outputs.tags }}
-          tags:
-            ${{ secrets.DOCKER_USERNAME }}/interest-rate-derivatives:alpha-${{
-            github.ref_name }}
+          tags: |
+            ${{ secrets.DOCKER_USERNAME }}/interest-rate-derivatives:alpha-${{ github.ref_name }}
           labels: ${{ steps.meta.outputs.labels }}
