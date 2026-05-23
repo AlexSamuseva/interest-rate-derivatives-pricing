@@ -54,6 +54,80 @@ API key, you get real-time treasury yields.
 - Detailed data table with maturity and yield information
 - Date selection for historical yield curves
 
+## Docker
+
+The project can be run as two separate Docker images:
+
+- a Streamlit app for the yield curve dashboard
+- a static HTML Quarto report for the swaption pricing pipeline
+
+### Run the Streamlit App
+
+Build the app image:
+
+```bash
+docker build --target streamlit -t interest-rate-derivatives:streamlit .
+```
+
+Run the app container:
+
+```bash
+docker run --rm -p 8501:8501 interest-rate-derivatives:streamlit
+```
+
+Open the dashboard at `http://localhost:8501`.
+
+### Run the Static Report
+
+Build the report image:
+
+```bash
+docker build --target report -t interest-rate-derivatives:report .
+```
+
+Run the report container:
+
+```bash
+docker run --rm -p 8080:80 interest-rate-derivatives:report
+```
+
+Open the report at `http://localhost:8080`.
+
+### Run Both with Docker Compose
+
+If the images are published to DockerHub, Docker Compose can pull and run both
+services at the same time.
+
+Example `docker-compose.yml`:
+
+```yaml
+services:
+  app:
+    image: krzysztofjacob/interest-rate-derivatives:streamlit-latest
+    ports:
+      - "8501:8501"
+
+  report:
+    image: krzysztofjacob/interest-rate-derivatives:report-latest
+    ports:
+      - "8080:80"
+```
+
+Start both services:
+
+```bash
+docker compose up
+```
+
+The services will be available at:
+
+- Streamlit app: `http://localhost:8501`
+- Static report: `http://localhost:8080`
+
+The compose file expects images to be published under the
+`krzysztofjacob/interest-rate-derivatives` repository with service-specific tags
+such as `streamlit-latest` and `report-latest`.
+
 ## Development
 
 ### Installing the Development Environment
