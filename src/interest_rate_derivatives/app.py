@@ -59,9 +59,6 @@ date_input = st.sidebar.date_input(
     help="Choose the date for which to fetch the yield curve",
 )
 
-# Fetch data button
-if st.sidebar.button("🔄 Fetch Data", width="stretch"):
-    st.session_state.fetch_requested = True
 
 # Display API key status
 if api_key_input:
@@ -74,7 +71,7 @@ else:
 @st.cache_data(ttl=3600)
 def get_yield_curve(
     provider: str, date: str, api_key: str | None = None
-) -> dict[str, object]:
+) -> pd.DataFrame:
     """Fetch yield curve data with caching.
 
     Args:
@@ -83,7 +80,7 @@ def get_yield_curve(
         api_key: Optional API key for the provider
 
     Returns:
-        Dictionary with yield curve data
+        DataFrame with yield curve data
     """
     client = MarketDataClient(provider=provider, api_key=api_key)
     date_param = (
@@ -158,10 +155,22 @@ with tabs[0]:
                             y=curve_data["Rate"] * 100,
                             mode="lines+markers",
                             name="Yield Curve",
+                            line={"width": 3, "color": "#1f77b4"},
+                            marker={"size": 8, "color": "#1f77b4"},
+                            hovertemplate=(
+                                "Maturity: %{x:.2f} years<br>"
+                                "Yield: %{y:.3f}%<extra></extra>"
+                            ),
                         )
                     )
                     fig.update_layout(
-                        title=f"Treasury Yield Curve - {date_input.strftime('%B %d, %Y')}"
+                        title=f"Treasury Yield Curve - {date_input.strftime('%B %d, %Y')}",
+                        template="plotly_white",
+                        hovermode="x unified",
+                        xaxis_title="Maturity (years)",
+                        yaxis_title="Yield (%)",
+                        legend_title_text="Series",
+                        margin={"l": 40, "r": 20, "t": 60, "b": 40},
                     )
                     st.plotly_chart(fig, width="stretch")
 
@@ -234,8 +243,6 @@ with tabs[1]:
                         "T": t_plot,
                         "Discount": disc(t_plot),
                         "NSS_Discount": nss(t_plot),
-                        "NSS_ZeroRate": nss.zero_rate(t_plot),
-                        "Forward": nss.instantaneous_forward_rate(t_plot),
                     }
                 )
                 fig2 = go.Figure()
@@ -332,37 +339,29 @@ with tabs[2]:
 # Tab 4 — Calibration
 with tabs[3]:
     st.header("Hull-White Calibration")
-    col1, col2 = st.columns([2, 1])
-    with col1:
-        st.write("Calibration basket: standard ATM surface")
-        freq = st.selectbox("Calibration frequency", options=[1, 2, 4, 12], index=1)
-        if st.button("Build & Calibrate"):
-            try:
-                built = build_discount_curve_from_fred(
-                    _provider, date_str, api_key_param
-                )
-                disc = cast("DiscountCurve", built["discount_curve"])
-                basket = build_atm_basket(lambda t: float(disc(t)), frequency=freq)
-                st.write(f"Built basket with {len(basket)} instruments")
-                a0 = st.number_input("Initial a", value=0.1)
-                s0 = st.number_input("Initial sigma", value=0.01)
-                calibrator = HullWhiteCalibrator(disc, basket)
-                with st.spinner("Running calibration..."):
-                    result = calibrator.calibrate(
-                        a_init=float(a0), sigma_init=float(s0)
-                    )
-                st.write(result.summary())
-                df = pd.DataFrame(
-                    {
-                        "label": result.labels,
-                        "market": result.market_prices,
-                        "model": result.model_prices,
-                        "error_bps": result.errors_bps,
-                    }
-                )
-                st.dataframe(df)
-            except (AttributeError, KeyError, TypeError, ValueError) as e:
-                st.error(f"Calibration error: {e!s}")
+    st.write("Calibration basket: standard ATM surface")
+    freq = st.selectbox("Calibration frequency", options=[1, 2, 4, 12], index=1)
+    if st.button("Build & Calibrate"):
+        try:
+            built = build_discount_curve_from_fred(_provider, date_str, api_key_param)
+            disc = cast("DiscountCurve", built["discount_curve"])
+            basket = build_atm_basket(lambda t: float(disc(t)), frequency=freq)
+            st.write(f"Built basket with {len(basket)} instruments")
+            calibrator = HullWhiteCalibrator(disc, basket)
+            with st.spinner("Running calibration..."):
+                result = calibrator.calibrate(a_init=0.1, sigma_init=0.01)
+            st.write(result.summary())
+            df = pd.DataFrame(
+                {
+                    "label": result.labels,
+                    "market": result.market_prices,
+                    "model": result.model_prices,
+                    "error_bps": result.errors_bps,
+                }
+            )
+            st.dataframe(df)
+        except (AttributeError, KeyError, TypeError, ValueError) as e:
+            st.error(f"Calibration error: {e!s}")
 
 # Tab 5 — Monte Carlo validation
 with tabs[4]:
