@@ -45,7 +45,8 @@ RUN pip install --no-cache-dir quarto-cli matplotlib
 
 WORKDIR /app/docs/reports
 
-RUN quarto render "hull_white_swaption_pricing.qmd" --to html --output-dir /app/report-output
+RUN quarto render "hull_white_swaption_pricing.qmd" --to html --output-dir /app/report-output \
+    && find /app/report-output -name 'hull_white_swaption_pricing.html' -exec cp {} /app/report-output/index.html \;
 
 FROM nginx:1.27-alpine AS report
 
