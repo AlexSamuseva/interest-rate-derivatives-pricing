@@ -41,7 +41,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends nodejs npm \
     && rm -rf /var/lib/apt/lists/*
 
-RUN pip install --no-cache-dir quarto-cli
+RUN pip install --no-cache-dir quarto-cli matplotlib
 
 WORKDIR /app/docs/reports
 
