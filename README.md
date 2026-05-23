@@ -91,7 +91,7 @@ Run the report container:
 docker run --rm -p 8080:80 interest-rate-derivatives:report
 ```
 
-Open the report at `http://localhost:8080`.
+Open the report at `http://localhost:8080/index.html`.
 
 ### Run Both with Docker Compose
 
@@ -122,7 +122,7 @@ docker compose up
 The services will be available at:
 
 - Streamlit app: `http://localhost:8501`
-- Static report: `http://localhost:8080`
+- Static report: `http://localhost:8080/index.html`
 
 The compose file expects images to be published under the
 `krzysztofjacob/interest-rate-derivatives` repository with service-specific tags
