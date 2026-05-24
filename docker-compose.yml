@@ -1,10 +1,12 @@
 services:
   app:
+    platform: linux/amd64
     image: krzysztofjacob/interest-rate-derivatives:streamlit-latest
     ports:
       - "8501:8501"
 
   report:
+    platform: linux/amd64
     image: krzysztofjacob/interest-rate-derivatives:report-latest
     ports:
       - "8080:80"
