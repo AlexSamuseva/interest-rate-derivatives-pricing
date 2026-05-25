@@ -35,8 +35,8 @@ from interest_rate_derivatives.utils.curves import (
 # ---------------------------------------------------------------------------
 
 FLAT_RATE = 0.05  # 5% flat curve used throughout
-A = 0.1           # Hull-White mean reversion speed
-SIGMA = 0.01      # Hull-White volatility
+A = 0.1  # Hull-White mean reversion speed
+SIGMA = 0.01  # Hull-White volatility
 
 
 @pytest.fixture
@@ -88,7 +88,7 @@ class TestFlatCurve:
             assert abs(flat_curve.zero_rate(T) - FLAT_RATE) < 1e-12
 
     def test_negative_rate_raises(self):
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="non-negative"):
             FlatCurve(-0.01)
 
 
@@ -120,9 +120,9 @@ class TestHullWhiteB:
 
     def test_invalid_params_raise(self):
         curve = FlatCurve(0.05)
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="Mean reversion speed"):
             HullWhiteModel(a=0.0, sigma=0.01, discount_factor=curve)
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="Volatility"):
             HullWhiteModel(a=0.1, sigma=0.0, discount_factor=curve)
 
 
@@ -233,12 +233,12 @@ class TestPaymentSchedule:
 
     def test_annual_count(self):
         """0Y into 5Y annual → 5 payment dates."""
-        dates, dcfs = generate_payment_schedule(0.0, 5.0, frequency=1)
+        dates, _dcfs = generate_payment_schedule(0.0, 5.0, frequency=1)
         assert len(dates) == 5
 
     def test_quarterly_count(self):
         """1Y into 3Y quarterly → 8 payment dates."""
-        dates, dcfs = generate_payment_schedule(1.0, 3.0, frequency=4)
+        dates, _dcfs = generate_payment_schedule(1.0, 3.0, frequency=4)
         assert len(dates) == 8
 
     def test_dcf_sum_equals_tenor(self):
@@ -258,7 +258,7 @@ class TestPaymentSchedule:
         assert abs(dates[-1] - 6.0) < 1e-10
 
     def test_invalid_dates_raise(self):
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="swap_end must be greater"):
             generate_payment_schedule(5.0, 1.0, frequency=2)
 
 
@@ -340,7 +340,11 @@ class TestSwaptionPricer:
         receiver = pricer.price(T0, dates, dcfs, K, is_payer=False)["price"]
 
         disc = pricer.model.discount_factor
-        swap_value = float(disc(T0)) - float(disc(dates[-1])) - K * pricer.annuity_factor(dates, dcfs)
+        swap_value = (
+            float(disc(T0))
+            - float(disc(dates[-1]))
+            - K * pricer.annuity_factor(dates, dcfs)
+        )
 
         assert abs((payer - receiver) - swap_value) < 1e-8
 
@@ -369,10 +373,17 @@ class TestSwaptionPricer:
         k = pricer.par_swap_rate(1.0, dates, dcfs)
         result = pricer.price(1.0, dates, dcfs, k)
         expected_keys = {
-            "price", "par_swap_rate", "critical_rate",
-            "zcb_strikes", "coupons", "component_prices",
-            "option_type", "notional", "strike_rate",
-            "option_expiry", "annuity",
+            "price",
+            "par_swap_rate",
+            "critical_rate",
+            "zcb_strikes",
+            "coupons",
+            "component_prices",
+            "option_type",
+            "notional",
+            "strike_rate",
+            "option_expiry",
+            "annuity",
         }
         assert expected_keys.issubset(result.keys())
 
