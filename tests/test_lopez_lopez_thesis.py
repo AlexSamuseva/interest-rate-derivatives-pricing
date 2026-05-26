@@ -108,7 +108,14 @@ def _thesis_swaption_price_pct(
         strike_rate=strike_rate,
         is_payer=True,
     )
-    return float(result["price"]) * 100.0
+
+    # Extract the value and prove to Mypy it is a numeric type
+    price_val = result["price"]
+    assert isinstance(price_val, (float, int)), (
+        f"Expected float/int, got {type(price_val)}"
+    )
+
+    return float(price_val) * 100.0
 
 
 def test_appendix_curve_has_negative_short_end_rates(
